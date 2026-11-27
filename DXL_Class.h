@@ -136,6 +136,9 @@ private:
      * Case 별 분기는 여기 한 곳에만 존재한다. */
     int32_t mrsToRaw(int32_t mrsCmd) const;
 
+    /* 조그를 받아도 되는 상태인지. DATA_OP(f_assign) 와 무관하게 init 성공 여부로 판단한다. */
+    bool isJogAllowed() const;
+
     /* 속성 */
 	bool f_assign;	//true : 할당됨, false : 할당안됨
 

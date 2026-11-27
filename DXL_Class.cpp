@@ -186,27 +186,50 @@ void DXL_motor::setRawPosition(int32_t targetPosition){
 	packetHandler_->write4ByteTxOnly(portHandler_, sID_, ADDR_PRO_GOAL_POSITION, targetPosition);
 }
 
-/* TODO 조그 동작 재확인 필요 (미해결, 동작 확인 후 정리할 것)
+/* 조그 허용 상태.
  *
- * 1) 용도와 가드가 어긋남
- *    조그는 구동 범위를 입력받기 전에 임의로 움직여보는 용도인데,
- *    f_assign 은 setSettingData_op() 에서 매핑 대응점을 설정할 때
- *    비로소 true 가 된다. 즉 MRS_RX_DATA_OP 수신 전에는 조그가 아무 동작도
- *    하지 않는다. 임시값으로 DATA1/DATA_OP 를 먼저 보내는 운용이라면
- *    현행 유지가 맞고, 아니라면 가드 조건을 손봐야 한다.
+ * 조그는 매핑 없이 raw 카운트로만 움직이므로 DATA_OP(f_assign) 를 기다리지 않는다.
+ * Case 2, 3 처럼 조그로 끝점을 찾은 뒤 DATA_OP 를 보내는 운용을 위해서다.
+ * (이전에는 setRawPosition() 의 f_assign 가드를 그대로 따라 써서
+ *  DATA_OP 수신 전 조그가 모두 무시되었다.)
  *
- * 2) 범위 검사 기준이 raw 카운트 기준의 0~4095 임
- *    실제 구동 범위는 [p0_, p4095_] 이며 역방향이면 상/하한이 뒤바뀐다.
- *    p0_ 가 0 이 아니거나 역방향인 경우 범위를 벗어난 조그가 허용되거나,
- *    반대로 정상 구간인데도 차단될 수 있다.
- *    1) 의 운용 방식이 확정되어야 올바른 기준을 정할 수 있음.
+ *  허용 : PreRun ~ Statis_SettingOk, Run
+ *  차단 : None, Init           - init() 전이라 raw_command_posi 가 실제 위치와 맞지 않음
+ *         InitError            - 없는 모터/통신 불량. 이전 f_assign 가드의 "사용 모터만" 역할을 대신함
+ *         PosiSync_Ready, Move - 초기위치 곡선이 20ms 마다 위치를 덮어써 조그와 섞임
+ *         Error                - 현재 미사용. 정의가 생기기 전까지 막아둔다 */
+bool DXL_motor::isJogAllowed() const
+{
+	switch(operatingStatus_)
+	{
+	case Status_PreRun:
+	case Status_SettingInfo:
+	case Status_SettingData_op:
+	case Status_SettingData_1:
+	case Status_SettingData_2:
+	case Statis_SettingOk:
+	case Status_Run:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* 남은 확인 사항
  *
- * 3) mrs_current_posi 를 갱신하지 않음
+ * 1) 범위 검사 기준이 raw 카운트 기준의 0~4095 임
+ *    매핑 전에도 조그하므로 모터 물리 범위로 검사한다. 기구 구동 범위 제한은 없으며
+ *    충돌 방지는 조작자 책임이다.
+ *
+ * 2) mrs_current_posi 를 갱신하지 않음
  *    현재는 allTimeCheckPosi() 가 dxl_task.cpp 에서 비활성이라 무해하지만,
  *    되살리면 50ms 뒤 timeCheckPosition() 이 조그 이전 위치로 되돌린다.
+ *
+ * 3) DATA_OP 수신 후 MOTION(adc) 명령이 오면 setPosition() 이 매핑 위치로 되돌린다.
+ *    조그 중에는 상위가 MOTION 을 보내지 않아야 한다.
  */
 void DXL_motor::setJogMove(int jogCounter){
-	if(!f_assign) return;
+	if(isJogAllowed() == false) return;
 
 	if( (monitor_.raw_command_posi + jogCounter) < 0 )
 		return;
